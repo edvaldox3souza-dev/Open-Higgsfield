@@ -25,6 +25,60 @@ class Output:
     content_type: str = ""
 
 
+def ref_urls(body: dict, kinds: tuple = ("image_url", "video_url", "audio_url")) -> list[str]:
+    """URLs de referência do pedido da página.
+
+    O composer manda `input_references` como lista de dicts
+    ({"type": "image_url", "image_url": {"url": ...}}); também aceita string
+    solta e {"url": ...}. Converter o dict para string mandava lixo à API.
+    """
+    found: list[str] = []
+    for ref in body.get("input_references") or []:
+        if isinstance(ref, str):
+            if ref:
+                found.append(ref)
+        elif isinstance(ref, dict):
+            kind = ref.get("type")
+            for name in kinds:
+                if kind and kind != name:
+                    continue
+                value = ref.get(name)
+                if isinstance(value, dict) and value.get("url"):
+                    found.append(str(value["url"]))
+                elif isinstance(value, str) and value:
+                    found.append(value)
+            if not kind and ref.get("url"):
+                found.append(str(ref["url"]))
+    seen: list[str] = []
+    for item in found:
+        if item not in seen:
+            seen.append(item)
+    return seen
+
+
+def parse_duration(body: dict, default: float = 5, lo: float = 1, hi: float = 60) -> float:
+    """duration_secs da página: "auto"/vazio usa o padrão; inválido é erro claro, nunca 500."""
+    raw = body.get("duration_secs")
+    if raw in (None, "", "auto"):
+        return max(lo, min(hi, float(default)))
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError):
+        raise ProviderError(f"Duração inválida: {raw!r}. Escolha uma duração em segundos.", 400) from None
+    return max(lo, min(hi, seconds))
+
+
+def parse_int(body: dict, field: str, default: int, lo: int, hi: int) -> int:
+    raw = body.get(field)
+    if raw in (None, "", "auto"):
+        return max(lo, min(hi, default))
+    try:
+        value = int(float(raw))
+    except (TypeError, ValueError):
+        raise ProviderError(f"Valor inválido em {field}: {raw!r}.", 400) from None
+    return max(lo, min(hi, value))
+
+
 @dataclass
 class VideoStatus:
     state: str                                   # "pending" | "done" | "failed"

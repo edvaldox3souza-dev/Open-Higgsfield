@@ -9,6 +9,7 @@ quando a Microsoft mudou a assinatura para a v2, por isso a dependência.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -56,6 +57,10 @@ class EdgeTTS(Provider):
         text = (text or "").strip()
         if not text:
             raise ProviderError("Escreva o texto da narração primeiro.", 400)
+        if len(text) > 5000:
+            raise ProviderError(
+                f"Texto longo demais para uma narração ({len(text)} caracteres, máx. 5.000). "
+                "Divida em partes — nada foi cortado em silêncio.", 400)
         voice = voice if voice in dict(VOICES) else DEFAULT_VOICE
         try:
             import edge_tts
@@ -63,11 +68,21 @@ class EdgeTTS(Provider):
             raise ProviderError("Biblioteca edge-tts não instalada no servidor.", 502) from exc
         proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or None
         audio = bytearray()
-        try:
-            communicate = edge_tts.Communicate(text[:5000], voice, proxy=proxy)
+
+        async def _collect() -> None:
+            communicate = edge_tts.Communicate(text, voice, proxy=proxy)
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
-                    audio += chunk["data"]
+                    audio.extend(chunk["data"])
+                    if len(audio) > 25 * 1024 * 1024:
+                        raise ProviderError("Narração grande demais (máx. 25 MB). Divida o texto.", 413)
+
+        try:
+            await asyncio.wait_for(_collect(), timeout=120)   # sem timeout a página travava para sempre
+        except ProviderError:
+            raise
+        except asyncio.TimeoutError as exc:
+            raise ProviderError("Edge TTS demorou demais (120s) e foi interrompido. Tente de novo.", 504) from exc
         except Exception as exc:  # rede/serviço: mostra o erro real
             raise ProviderError(f"Edge TTS recusou ou não respondeu: {exc}", 502) from exc
         if not audio:

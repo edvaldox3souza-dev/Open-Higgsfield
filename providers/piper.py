@@ -36,7 +36,19 @@ def _model_dir() -> Path:
 
 
 def _ensure_model() -> tuple[Path, Path]:
-    """Baixa .onnx + .json uma vez (cache em DATA_DIR); erro claro se falhar."""
+    """Baixa .onnx + .json uma vez (cache em DATA_DIR); erro claro se falhar.
+
+    Dentro do lock: duas narrações simultâneas não baixam o modelo duas vezes
+    nem leem arquivo pela metade (corrida apontada na auditoria).
+    """
+    with _download_lock:
+        return _ensure_model_locked()
+
+
+_download_lock = threading.Lock()
+
+
+def _ensure_model_locked() -> tuple[Path, Path]:
     folder = _model_dir()
     model, config = folder / f"{VOICE}.onnx", folder / f"{VOICE}.onnx.json"
     if model.exists() and model.stat().st_size > 1_000_000 and config.exists():
@@ -48,10 +60,14 @@ def _ensure_model() -> tuple[Path, Path]:
         tmp = path.with_suffix(path.suffix + ".part")
         try:
             with httpx.stream("GET", f"{BASE_URL}/{path.name}", follow_redirects=True,
-                              timeout=httpx.Timeout(300.0, connect=30.0)) as resp:
+                              timeout=httpx.Timeout(180.0, connect=30.0)) as resp:
                 resp.raise_for_status()
+                total = 0
                 with open(tmp, "wb") as fh:
                     for chunk in resp.iter_bytes(1 << 20):
+                        total += len(chunk)
+                        if total > 128 * 1024 * 1024:   # teto: modelo oficial tem ~63 MB
+                            raise ProviderError("Download da voz Piper grande demais; interrompido.", 502)
                         fh.write(chunk)
         except Exception as exc:
             tmp.unlink(missing_ok=True)
@@ -82,7 +98,7 @@ def _synthesize(text: str) -> bytes:
         try:
             proc = subprocess.run(
                 [sys.executable, "-c", _WORKER, str(model), str(config), out_path],
-                input=text, capture_output=True, text=True, timeout=600)
+                input=text, capture_output=True, text=True, timeout=180)
             if proc.returncode != 0:
                 detail = (proc.stderr or "").strip().splitlines()
                 raise ProviderError(
@@ -123,10 +139,17 @@ class Piper(Provider):
         text = (text or "").strip()
         if not text:
             raise ProviderError("Escreva o texto da narração primeiro.", 400)
+        if len(text) > 5000:
+            raise ProviderError(
+                f"Texto longo demais para uma narração ({len(text)} caracteres, máx. 5.000). "
+                "Divida em partes — nada foi cortado em silêncio.", 400)
         try:
-            audio = await asyncio.to_thread(_synthesize, text[:5000])
+            audio = await asyncio.wait_for(asyncio.to_thread(_synthesize, text), timeout=240)
         except ProviderError:
             raise
+        except asyncio.TimeoutError as exc:
+            raise ProviderError("Narração local Piper demorou demais e foi interrompida. "
+                                "Tente um texto menor.", 504) from exc
         except Exception as exc:
             raise ProviderError(f"Narração local Piper falhou: {exc}", 502) from exc
         if not audio:

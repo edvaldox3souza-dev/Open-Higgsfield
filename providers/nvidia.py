@@ -27,7 +27,7 @@ from typing import Optional
 
 import httpx
 
-from .base import Output, Provider, ProviderError, VideoStatus
+from .base import Output, Provider, ProviderError, VideoStatus, parse_duration, parse_int
 
 CHAT_API = os.environ.get("NVIDIA_CHAT_BASE_URL", "https://integrate.api.nvidia.com/v1").rstrip("/")
 GENAI_API = os.environ.get("NVIDIA_GENAI_BASE_URL", "https://ai.api.nvidia.com/v1").rstrip("/")
@@ -209,7 +209,7 @@ class Nvidia(Provider):
             if slug.endswith("flux.2-klein-4b"):
                 payload["mode"] = "Image Editing"
         outputs: list[Output] = []
-        for _ in range(max(1, min(4, int(body.get("n") or 1)))):
+        for _ in range(parse_int(body, "n", 1, 1, 4)):
             status, data = await self._call(key, "POST", f"{GENAI_API}/genai/{slug}", json=payload)
             if status >= 400:
                 raise ProviderError(_message(data, status), status)
@@ -256,7 +256,7 @@ class Nvidia(Provider):
         resolution = self._cosmos_resolution(body)
         tier = resolution.split("_")[0]
         max_frames = {"256": 397, "480": 297, "720": 197}[tier]
-        seconds = float(body.get("duration_secs") or 5)
+        seconds = parse_duration(body, default=5, lo=1, hi=60)
         frames = max(25, min(max_frames, int(round(seconds * 24))))
         payload: dict = {"model_mode": mode, "resolution": resolution,
                          "num_frames": frames, "fps": 24, "num_inference_steps": 35}

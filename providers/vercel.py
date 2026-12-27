@@ -26,7 +26,7 @@ from typing import Optional
 
 import httpx
 
-from .base import Output, Provider, ProviderError, VideoStatus
+from .base import Output, Provider, ProviderError, VideoStatus, parse_duration, parse_int
 
 API = os.environ.get("AI_GATEWAY_BASE_URL", "https://ai-gateway.vercel.sh/v1").rstrip("/")
 VIDEO_API = os.environ.get("AI_GATEWAY_VIDEO_BASE_URL", API.rsplit("/v1", 1)[0] + "/v4/ai/video-model").rstrip("/")
@@ -245,7 +245,7 @@ class VercelGateway(Provider):
     async def generate_image(self, key: str, body: dict) -> list[Output]:
         refs = [r["image_url"]["url"] for r in body.get("input_references") or []
                 if isinstance(r, dict) and r.get("type") == "image_url" and (r.get("image_url") or {}).get("url")]
-        request: dict = {"model": body["model"], "prompt": body.get("prompt") or "", "n": int(body.get("n") or 1),
+        request: dict = {"model": body["model"], "prompt": body.get("prompt") or "", "n": parse_int(body, "n", 1, 1, 4),
                          "response_format": "b64_json"}
         if refs:
             path = "/images/edits"
@@ -289,10 +289,10 @@ class VercelGateway(Provider):
         ratio = body.get("aspect_ratio") if body.get("aspect_ratio") not in (None, "", "auto") else None
         if ratio:
             request["aspectRatio"] = ratio
-        if body.get("duration_secs"):
-            request["duration"] = int(round(float(body["duration_secs"])))
+        if body.get("duration_secs") not in (None, "", "auto"):
+            request["duration"] = int(round(parse_duration(body, lo=1, hi=60)))
         if body.get("seed") not in (None, ""):
-            request["seed"] = int(body["seed"])
+            request["seed"] = parse_int(body, "seed", 0, 0, 2**31 - 1)
         if "generate_audio" in body:
             request["generateAudio"] = bool(body["generate_audio"])
         first, last = body.get("start_image_url"), body.get("end_image_url")
@@ -342,13 +342,13 @@ class VercelGateway(Provider):
             if video.get("type") == "base64" and video.get("data"):
                 outputs.append(Output(content=base64.b64decode(video["data"]), content_type=video.get("mediaType") or "video/mp4"))
             elif video.get("type") == "url" and video.get("url"):
-                try:                       # a signed link: a plain GET, no key
-                    async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True) as client:
-                        response = await client.get(video["url"])
-                except httpx.HTTPError:
+                try:                       # link assinado: GET simples, com guarda SSRF e teto
+                    import netguard
+                    content, _ctype, _final = await netguard.fetch_capped(video["url"])
+                except Exception:  # noqa: BLE001
                     continue
-                if response.status_code < 400 and response.content:
-                    outputs.append(Output(content=response.content, content_type=video.get("mediaType") or "video/mp4"))
+                if content:
+                    outputs.append(Output(content=content, content_type=video.get("mediaType") or "video/mp4"))
         if not outputs:
             return VideoStatus("failed", error="The video finished but could not be downloaded. Try again.")
         return VideoStatus("done", outputs=outputs)

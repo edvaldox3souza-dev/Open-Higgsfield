@@ -22,7 +22,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .base import Output, Provider, ProviderError, VideoStatus
+from .base import Output, Provider, ProviderError, VideoStatus, parse_duration
 
 API = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
 ORIGIN = re.match(r"https?://[^/]+", API).group(0)
@@ -254,8 +254,8 @@ class OpenRouter(Provider):
         request: dict = {"model": body["model"], "prompt": body.get("prompt") or ""}
         if body.get("aspect_ratio") not in (None, "", "auto"):
             request["aspect_ratio"] = body["aspect_ratio"]
-        if body.get("duration_secs"):
-            request["duration"] = int(round(float(body["duration_secs"])))
+        if body.get("duration_secs") not in (None, "", "auto"):
+            request["duration"] = int(round(parse_duration(body, lo=1, hi=60)))
         for k in ("resolution", "seed"):
             if body.get(k) not in (None, ""):
                 request[k] = body[k]
@@ -282,10 +282,15 @@ class OpenRouter(Provider):
         if state != "completed":
             return VideoStatus("pending")
         outputs = []
-        for url in data.get("unsigned_urls") or []:          # downloaded with the key, then kept in your library
-            code, _, response = await self._call(key, "GET", url)
-            if code < 400 and response.content:
-                outputs.append(Output(content=response.content, content_type=response.headers.get("content-type") or "video/mp4"))
+        import netguard   # tardio: netguard importa providers.base (evita ciclo)
+        for url in data.get("unsigned_urls") or []:          # baixado com a chave, com guarda SSRF e teto
+            try:
+                content, ctype, _final = await netguard.fetch_capped(
+                    url, headers={"Authorization": f"Bearer {key}", **IDENTIFY})
+            except Exception:  # noqa: BLE001 — um link ruim não derruba os outros
+                continue
+            if content:
+                outputs.append(Output(content=content, content_type=ctype or "video/mp4"))
         if not outputs:
             return VideoStatus("failed", error="The video finished but could not be downloaded. Try again.")
         return VideoStatus("done", outputs=outputs)

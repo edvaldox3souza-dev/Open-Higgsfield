@@ -23,7 +23,7 @@ from pathlib import Path
 
 import httpx
 
-from .base import Output, Provider, ProviderError, VideoStatus
+from .base import Output, Provider, ProviderError, VideoStatus, parse_duration, ref_urls
 
 API = os.environ.get("AGNES_BASE_URL", "https://apihub.agnes-ai.com").rstrip("/")
 TIMEOUT = httpx.Timeout(300.0, connect=20.0)
@@ -106,9 +106,9 @@ class Agnes(Provider):
                                "messages": [{"role": "user", "content": "ok"}]})
 
     async def publish_file(self, key: str, path: Path, content_type: str) -> str:
-        raw = path.read_bytes()
-        if len(raw) > 16 * 1024 * 1024:
+        if path.stat().st_size > 16 * 1024 * 1024:   # confere antes de ler: sem cópia gigante na RAM
             raise ProviderError("Arquivo de referência grande demais para a Agnes (máx. 16 MB).", 400)
+        raw = path.read_bytes()
         return f"data:{content_type or 'application/octet-stream'};base64," + base64.b64encode(raw).decode()
 
     async def generate_image(self, key: str, body: dict) -> list[Output]:
@@ -123,7 +123,7 @@ class Agnes(Provider):
             ratio = "1:1"
         payload: dict = {"model": slug, "prompt": prompt, "size": "2K", "ratio": ratio,
                          "extra_body": {"response_format": "url"}}
-        refs = [str(u) for u in (body.get("input_references") or []) if u]
+        refs = ref_urls(body, ("image_url",))
         start = str(body.get("start_image_url") or "")
         if start:
             refs.insert(0, start)
@@ -147,8 +147,7 @@ class Agnes(Provider):
         slug = str(body.get("model") or VIDEO_MODELS[0][0])
         if slug not in {m[0] for m in VIDEO_MODELS}:
             slug = VIDEO_MODELS[0][0]
-        seconds = int(body.get("duration_secs") or 5)
-        seconds = max(4, min(12, seconds))
+        seconds = int(parse_duration(body, default=5, lo=4, hi=12))
         resolution = str(body.get("resolution") or "720p").lower()
         size = "1080P" if resolution == "1080p" and slug == "agnes-video-2.5" else "720P"
         ratio = str(body.get("aspect_ratio") or "16:9")
@@ -156,7 +155,7 @@ class Agnes(Provider):
             ratio = "16:9"
         payload: dict = {"model": slug, "prompt": prompt, "seconds": str(seconds), "size": size}
         start = str(body.get("start_image_url") or "")
-        refs = [str(u) for u in (body.get("input_references") or []) if u]
+        refs = ref_urls(body, ("image_url",))
         if start:
             payload["mode"] = "keyframe"
             payload["first_frame"] = start
@@ -198,10 +197,10 @@ class Agnes(Provider):
         return 200, data
 
     def estimate_now(self, key: str, query: dict) -> dict:
-        return {"price_usd": 0, "price": "Grátis"}
+        return {"available": True, "total": 0, "max_total": 0}
 
     async def estimate(self, key: str, query: dict) -> dict:
-        return {"price_usd": 0, "price": "Grátis"}
+        return self.estimate_now(key, query)
 
 
 provider = Agnes()

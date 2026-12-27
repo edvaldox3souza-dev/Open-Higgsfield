@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .base import Output, Provider, ProviderError
+from .base import Output, Provider, ProviderError, parse_int
 
 CLASSIC = os.environ.get("POLLINATIONS_CLASSIC_URL", "https://image.pollinations.ai").rstrip("/")
 GEN = os.environ.get("POLLINATIONS_BASE_URL", "https://gen.pollinations.ai").rstrip("/")
@@ -91,24 +91,31 @@ class Pollinations(Provider):
             params = {"width": width, "height": height, "model": slug}
             headers = {"Authorization": f"Bearer {key}"}
         if body.get("seed") not in (None, ""):
-            params["seed"] = body["seed"]
+            params["seed"] = parse_int(body, "seed", 0, 0, 2**31 - 1)
         outputs: list[Output] = []
-        for _ in range(max(1, min(4, int(body.get("n") or 1)))):
+        for _ in range(parse_int(body, "n", 1, 1, 4)):
             try:
                 async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True) as client:
-                    response = await client.get(url, params=params, headers=headers)
+                    async with client.stream("GET", url, params=params, headers=headers) as response:
+                        status, ctype = response.status_code, response.headers.get("content-type", "")
+                        chunks, total = [], 0
+                        async for chunk in response.aiter_bytes(1 << 20):
+                            total += len(chunk)
+                            if total > 32 * 1024 * 1024:   # teto: imagem não pode estourar a RAM
+                                raise ProviderError("Pollinations retornou imagem grande demais (máx. 32 MB).", 413)
+                            chunks.append(chunk)
+                        content = b"".join(chunks)
             except httpx.HTTPError as exc:
                 raise ProviderError("Could not reach Pollinations. Try again in a moment.") from exc
-            if response.status_code in (402, 429):
+            if status in (402, 429):
                 raise ProviderError("Pollinations free limit reached (about 1 image per 45 seconds "
                                     "without a key, or the free balance ended). Wait a bit and try again.",
-                                    response.status_code)
-            if response.status_code >= 400 or not response.headers.get("content-type", "").startswith("image/"):
-                raise ProviderError(f"Pollinations returned an error ({response.status_code}). "
+                                    status)
+            if status >= 400 or not ctype.startswith("image/"):
+                raise ProviderError(f"Pollinations returned an error ({status}). "
                                     "For FLUX/Klein, paste a free key from enter.pollinations.ai/keys.",
-                                    response.status_code if response.status_code >= 400 else 502)
-            outputs.append(Output(content=response.content,
-                                  content_type=response.headers.get("content-type", "image/jpeg")))
+                                    status if status >= 400 else 502)
+            outputs.append(Output(content=content, content_type=ctype or "image/jpeg"))
             if "seed" in params:
                 params["seed"] = int(params["seed"]) + 1
         return outputs

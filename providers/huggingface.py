@@ -26,7 +26,7 @@ from pathlib import Path
 
 import httpx
 
-from .base import Output, Provider, ProviderError, VideoStatus
+from .base import Output, Provider, ProviderError, VideoStatus, parse_duration, ref_urls
 
 TIMEOUT = httpx.Timeout(60.0, connect=20.0)
 SSE_TIMEOUT = httpx.Timeout(30.0, connect=20.0, read=25.0)
@@ -130,18 +130,18 @@ class HuggingFace(Provider):
             raise ProviderError(_friendly(resp.status_code, resp.text), 401)
 
     async def publish_file(self, key: str, path: Path, content_type: str) -> str:
-        raw = path.read_bytes()
-        if len(raw) > 16 * 1024 * 1024:
+        if path.stat().st_size > 16 * 1024 * 1024:
             raise ProviderError("Arquivo de referência grande demais (máx. 16 MB).", 400)
+        raw = path.read_bytes()
         return f"data:{content_type or 'application/octet-stream'};base64," + base64.b64encode(raw).decode()
 
     def _payload(self, space: dict, body: dict) -> dict:
         prompt = str(body.get("prompt") or "").strip()
         if not prompt:
             raise ProviderError("Write a prompt first.", 400)
-        seconds = max(1, min(5, int(body.get("duration_secs") or 5)))
+        seconds = int(parse_duration(body, default=5, lo=1, hi=5))
         start = str(body.get("start_image_url") or "")
-        refs = [str(u) for u in (body.get("input_references") or []) if u]
+        refs = ref_urls(body, ("image_url",))
         image = start or (refs[0] if refs else "")
         if space["slug"] == "hf-ltx-2-5":
             ratio = str(body.get("aspect_ratio") or "16:9")
@@ -246,10 +246,10 @@ class HuggingFace(Provider):
         return VideoStatus(state="pending")
 
     def estimate_now(self, key: str, query: dict) -> dict:
-        return {"price_usd": 0, "price": "Grátis (cota ZeroGPU)"}
+        return {"available": True, "total": 0, "max_total": 0}
 
     async def estimate(self, key: str, query: dict) -> dict:
-        return {"price_usd": 0, "price": "Grátis (cota ZeroGPU)"}
+        return self.estimate_now(key, query)
 
 
 provider = HuggingFace()
