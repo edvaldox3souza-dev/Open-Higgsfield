@@ -182,8 +182,22 @@ class Clod(Provider):
         end = str(body.get("end_image_url") or "")
         if end:
             payload["end_frame"] = end
-        data = await self._call(key, "POST", "/videos", json=payload,
-                                headers={"Idempotency-Key": uuid.uuid4().hex})
+        # Alguns modelos recusam campos opcionais (ex. Seedance sem
+        # aspect_ratio): remove o campo citado e tenta de novo, sem custo.
+        for _ in range(4):
+            try:
+                data = await self._call(key, "POST", "/videos", json=payload,
+                                        headers={"Idempotency-Key": uuid.uuid4().hex})
+                break
+            except ProviderError as exc:
+                msg = str(exc)
+                dropped = False
+                for field in ("aspect_ratio", "resolution", "reference_images", "end_frame"):
+                    if field in payload and field in msg:
+                        payload.pop(field)
+                        dropped = True
+                if not dropped:
+                    raise
         job_id = str(data.get("id") or "")
         if not job_id:
             raise ProviderError("A CLōD não retornou o id do vídeo.", 502)
