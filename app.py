@@ -19,6 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 import audio_routes
 import clipping
+import freevideo
 import vibe
 import hosted
 import layers
@@ -54,6 +55,8 @@ async def collector() -> None:
         for owner in ({name.split("/")[0] for name in list(seen_keys)} if hosted.HOSTED else {""}):
             library.tenant.set(owner)
             for creation in library.pending_jobs():
+                if freevideo.is_free_job(creation["job_id"] or ""):
+                    continue  # fila do vídeo grátis: quem cuida é freevideo._run
                 provider = PROVIDERS.get(creation["provider"])
                 key = seen_keys.get(seen_name(creation["provider"])) or (
                     provider and not hosted.HOSTED and os.environ.get(provider.key_env))
@@ -465,6 +468,10 @@ async def generate_video(request: Request):
         return key_required()
     record = {"provider": provider.id, "mode": "video", "body": body, "params": reuse_params("video", body),
               "tool": tool_of(provider, "video", body)}
+    if provider.id == "agnes" and str(body.get("model") or "") == freevideo.FLASH_MODEL:
+        # fila gratuita cheia (503) não vira erro na tela: retry automático + fallback animado
+        published = await publish_local(provider, key, body, {})
+        return freevideo.start(provider, key, published, record)
     try:
         job_id = await provider.start_video(key, await publish_local(provider, key, body, {}))
     except ProviderError as exc:
@@ -478,6 +485,18 @@ async def generate_video(request: Request):
 async def video_status(request: Request, job_id: str):
     if job_id.startswith("local-"):
         return local_video_status(job_id)
+    if freevideo.is_free_job(job_id):
+        provider, _key = need_key(request)
+        creation = library.creation_by_job(provider.id, job_id)
+        if not creation:
+            return error(404, "That video is not in your library")
+        extra = freevideo.status_extra(job_id)
+        if creation["media"]:
+            return {"id": job_id, "status": "completed",
+                    "data": [{"url": u} for u in creation["media"]], **extra}
+        if creation["status"] >= 400 and not creation["running"]:
+            return {"id": job_id, "status": "failed", "error": creation["error"]}
+        return {"id": job_id, "status": "queued", **extra}
     provider, key = need_key(request)
     creation = library.creation_by_job(provider.id, job_id)
     if not creation:

@@ -117,8 +117,10 @@ def _create_tables() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, steps TEXT NOT NULL DEFAULT '[]',
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
         """)
-        # an image request that was still open when the app stopped cannot be picked up again
-        conn.execute("UPDATE creations SET running = 0, status = 500, error = 'Interrupted: the app was restarted.' "
+        # pedidos ainda abertos quando o servidor parou não podem ser retomados:
+        # marca erro claro de reinício em vez de ficarem "gerando" para sempre
+        conn.execute("UPDATE creations SET running = 0, status = 500, "
+                     "error = 'Interrompido: o servidor foi reiniciado. Gere de novo.' "
                      "WHERE running = 1")
 
 
