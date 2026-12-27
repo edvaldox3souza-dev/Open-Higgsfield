@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import httpx
 
 import library
+import netguard
 from providers import Provider, ProviderError
 from providers.base import Output
 
@@ -24,19 +25,21 @@ async def keep(output: Output, fallback_ext: str) -> str:
         return library.save_file(output.content, output.content_type, fallback_ext)
     if urlparse(output.url or "").scheme not in ("http", "https"):
         raise ProviderError("The provider returned a result that is not a web link")
+    content = ctype = ""
     for attempt in range(1, 4):   # a freshly made file may take a moment to be there
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=15.0), follow_redirects=True) as client:
-                response = await client.get(output.url)
-                response.raise_for_status()
+            # guarda SSRF + streaming com teto: URL do provedor não estoura a RAM nem alcança rede interna
+            content, ctype, _final = await netguard.fetch_capped(output.url, timeout=300.0)
             break
+        except ProviderError:
+            raise   # SSRF/teto: erro real, não manter link perigoso
         except httpx.HTTPError as exc:
             if attempt == 3:
                 log.warning("could not download a result (%s); keeping the provider's link", type(exc).__name__)
                 return output.url
             await asyncio.sleep(2 * attempt)
     ext = Path(urlparse(output.url).path).suffix.lstrip(".").lower()
-    return library.save_file(response.content, response.headers.get("content-type", ""),
+    return library.save_file(content, ctype,
                              ext if re.fullmatch(r"[a-z0-9]{2,5}", ext) else fallback_ext)
 
 
@@ -63,6 +66,8 @@ async def collect_video(provider: Provider, key: str, job_id: str) -> dict:
 
 async def publish_local(provider: Provider, key: str, value, cache: dict):
     """Swap this app's own `/files/...` links in a request for links the provider's models can read."""
+    if isinstance(value, str) and value.startswith("data:") and len(value) > 48 * 1024 * 1024:
+        raise ProviderError("Arquivo de referência grande demais (máx. ~36 MB).", 413)
     if isinstance(value, dict):
         return {k: await publish_local(provider, key, v, cache) for k, v in value.items()}
     if isinstance(value, list):

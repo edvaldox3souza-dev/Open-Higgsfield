@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -129,15 +130,60 @@ def now() -> str:
 
 
 # ── files ────────────────────────────────────────────────────────────────────────────────
+_global_used: tuple[float, int] = (0.0, 0)   # cache do teto global (não varre o disco a cada arquivo)
+
+
+def global_used_bytes() -> int:
+    global _global_used
+    at, total = _global_used
+    if time.time() - at > 60:
+        total = sum(p.stat().st_size for p in FILES.iterdir() if p.is_file()) if FILES.is_dir() else 0
+        _global_used = (time.time(), total)
+    return total
+
+
+def _check_quota(extra: int) -> None:
+    if not hosted.HOSTED:
+        return
+    if used_bytes() + extra > hosted.QUOTA_BYTES:
+        raise LibraryError(413, f"Sua biblioteca está cheia ({hosted.QUOTA_BYTES // 2**20} MB). "
+                                "Apague criações ou uploads para liberar espaço.")
+    if global_used_bytes() + extra > hosted.GLOBAL_QUOTA_BYTES:
+        raise LibraryError(507, "O armazenamento do servidor está cheio no momento. "
+                                "Baixe suas criações e tente de novo mais tarde.")
+
+
 def save_file(content: bytes, content_type: str, fallback_ext: str = "bin") -> str:
     """Store the bytes under a new random name; returns the URL this app serves them at."""
     ext = EXTENSIONS.get(content_type.split(";")[0].strip().lower(), fallback_ext)
-    if hosted.HOSTED and used_bytes() + len(content) > hosted.QUOTA_BYTES:
-        raise LibraryError(413, f"Your storage is full ({hosted.QUOTA_BYTES // 2**20} MB). Delete some creations or "
-                                "uploads to make room.")
+    _check_quota(len(content))
     name = f"{uuid.uuid4().hex}.{ext}"
     partial = FILES / (name + ".part")
     partial.write_bytes(content)
+    partial.replace(FILES / name)
+    return f"/files/{name}"
+
+
+async def save_upload_stream(file, content_type: str, max_bytes: int) -> str:
+    """Upload em streaming direto para o disco com corte no teto (nunca inteiro na RAM)."""
+    ext = EXTENSIONS.get(content_type.split(";")[0].strip().lower(), "bin")
+    name = f"{uuid.uuid4().hex}.{ext}"
+    partial = FILES / (name + ".part")
+    total = 0
+    try:
+        with open(partial, "wb") as fh:
+            while True:
+                chunk = await file.read(1 << 20)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise LibraryError(413, f"Arquivo grande demais (máx. {max_bytes // 2**20} MB).")
+                fh.write(chunk)
+        _check_quota(total)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
     partial.replace(FILES / name)
     return f"/files/{name}"
 

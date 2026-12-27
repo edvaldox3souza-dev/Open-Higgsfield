@@ -26,7 +26,8 @@ import layers
 import library
 import localgen
 import portrait
-from common import cookie_key, current, error, json_body, need_key, seen_keys, seen_name
+from common import (client_ip, cookie_key, current, error, json_body, need_key,
+                    prune_seen_keys, rate_limited, seen_keys, seen_name)
 from providers import DEFAULT, PROVIDERS, Provider, ProviderError
 import studios_app
 from saving import collect_video, keep, publish_local
@@ -36,7 +37,7 @@ PORT = int(os.environ.get("PORT", "8787"))
 LOOPBACK = HOST in ("127.0.0.1", "localhost", "::1")
 WEB = Path(__file__).parent / "web"
 YEAR = 365 * 24 * 3600
-MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024 if hosted.HOSTED else 200 * 1024 * 1024   # hosted: teto menor, streaming
 POLL_SECONDS = float(os.environ.get("POLL_SECONDS", "15"))
 log = logging.getLogger("open-higgsfield")
 
@@ -51,6 +52,15 @@ NEEDS_KEY = re.compile(
 async def collector() -> None:
     while True:
         await asyncio.sleep(POLL_SECONDS)
+        try:
+            prune_seen_keys()
+            await _collect_once()
+        except Exception:  # noqa: BLE001 — o coletor nunca morre em silêncio
+            log.exception("collector falhou; continua no próximo ciclo")
+
+
+async def _collect_once() -> None:
+    if True:
         # hosted: the unfinished videos of every visitor whose key this process has seen, each in their own library
         for owner in ({name.split("/")[0] for name in list(seen_keys)} if hosted.HOSTED else {""}):
             library.tenant.set(owner)
@@ -98,18 +108,43 @@ async def guard(request: Request, call_next):
     origin = request.headers.get("origin")
     if request.method not in ("GET", "HEAD") and origin and urlparse(origin).netloc != host:
         return error(403, "Cross-origin request refused")
+    tenant_cookie = None
     if hosted.HOSTED:
-        # whose library this is; a visitor without a key sees an empty one and cannot save anything
+        # Tenant por segredo aleatório em cookie HttpOnly: palavra de provedor sem
+        # chave não decide mais a biblioteca (quem digitasse a mesma caía junto).
+        # Quem já tinha biblioteca pela chave mantém a mesma via cookie assinado.
         key = cookie_key(request.cookies)
-        owner = hosted.tenant_of(key) if key else hosted.NO_KEY
+        owner = hosted.tenant_from_cookie(request.cookies.get(hosted.TENANT_COOKIE, ""))
+        if owner is None:
+            if key:
+                owner = hosted.tenant_of(key)
+                tenant_cookie = hosted.legacy_tenant_cookie(owner)
+            else:
+                tenant_cookie = hosted.new_tenant_cookie()
+                owner = hosted.tenant_from_cookie(tenant_cookie)
         library.tenant.set(owner)
         await run_in_threadpool(library.ensure_tenant, owner)
         if (not key and request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/studio/api/")
                 and request.url.path != "/studio/api/key"):
             return key_required()
+        # rate limit básico: /key é oráculo que queima cota; geração é o recurso caro
+        path = request.url.path
+        if path.startswith("/studio/api/"):
+            ip = client_ip(request)
+            if path == "/studio/api/key" and request.method == "POST":
+                limited = rate_limited(f"key:{ip}", 10)
+            elif request.method == "POST" and ("/generate/" in path or path.endswith(
+                    ("/uploads", "/language-swap", "/music/generate", "/voices"))):
+                limited = rate_limited(f"gen:{ip}:{owner}", 30)
+            else:
+                limited = rate_limited(f"api:{ip}", 600)
+            if limited:
+                return error(429, "Muitos pedidos em pouco tempo. Aguarde um minuto e tente de novo.")
     if NEEDS_KEY.match(f"{request.method} {request.url.path}") and not current(request)[1]:
         return key_required()
     response = await call_next(request)
+    if tenant_cookie:
+        response.set_cookie(hosted.TENANT_COOKIE, tenant_cookie, **COOKIE)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     return response
@@ -164,7 +199,9 @@ async def forget_key(request: Request):
 # ── models ───────────────────────────────────────────────────────────────────────────────
 @app.get("/studio/api/catalog")
 async def catalog(request: Request, kind: str = "video", local: bool = False):
-    models = current(request)[0].catalog(kind)
+    # catalog pode buscar lista na rede (OpenRouter/Vercel): fora do event loop,
+    # senão congela o servidor inteiro por até ~30s na primeira visita/TTL
+    models = await run_in_threadpool(current(request)[0].catalog, kind)
     # only the create page asks for local models: the studios' pickers cannot run them
     return {"models": localgen.add_to_catalog(models, kind) if local and not hosted.HOSTED else models}
 
@@ -201,12 +238,12 @@ async def download_local_model(name: str):
 
 @app.get("/studio/api/task-pin-caps")
 async def task_pin_caps(request: Request):
-    return current(request)[0].options()
+    return await run_in_threadpool(current(request)[0].options)
 
 
 @app.get("/studio/api/{tool}-video/models")
 async def tool_models(request: Request, tool: str):
-    return {"models": current(request)[0].tool_models(tool)}
+    return {"models": await run_in_threadpool(current(request)[0].tool_models, tool)}
 
 
 @app.get("/studio/api/act/examples")
@@ -243,8 +280,10 @@ def reuse_params(mode: str, body: dict) -> Optional[dict]:
         return None
 
     def refs(kind: str) -> list:
+        # data URI gigante não vai para o params persistido (incha o banco/RAM)
         return [r[kind]["url"] for r in body.get("input_references") or []
-                if isinstance(r, dict) and r.get("type") == kind and r.get(kind, {}).get("url")]
+                if isinstance(r, dict) and r.get("type") == kind and r.get(kind, {}).get("url")
+                and not str(r[kind]["url"]).startswith("data:")]
 
     out = {k: body.get(k) for k in ("model", "aspect_ratio", "resolution", "prompt_extend")}
     out["image_refs"] = refs("image_url")
@@ -255,6 +294,9 @@ def reuse_params(mode: str, body: dict) -> Optional[dict]:
     out.update(auto_upscale=bool(body.get("auto_upscale")), draft=bool(body.get("draft")),
                video_refs=refs("video_url"), audio_refs=refs("audio_url"),
                start_image=out.pop("start_image_url"), end_image=out.pop("end_image_url"))
+    for field in ("start_image", "end_image"):
+        if str(out.get(field) or "").startswith("data:"):
+            out[field] = None
     return out
 
 
@@ -615,10 +657,10 @@ async def upload(file: UploadFile, drive: Optional[bool] = Form(None), folder_id
         content_type = guessed or content_type
     if content_type not in library.EXTENSIONS:       # a fixed list: nothing a browser would run (no SVG, no HTML)
         return error(400, "Add an image, video or audio file.")
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(content) > MAX_UPLOAD_BYTES:
-        return error(400, "Files can be at most 200 MB.")
-    url = library.save_file(content, content_type)
+    try:
+        url = await library.save_upload_stream(file, content_type, MAX_UPLOAD_BYTES)
+    except library.LibraryError as exc:
+        return error(exc.status, exc.message)
     media_type = content_type.split("/")[0]
     library.add_upload(url, media_type, file.filename, drive is True, folder_id or None)
     return {"url": url, "media_type": media_type}

@@ -17,13 +17,15 @@ import hashlib
 import hmac
 import os
 import re
+import secrets
 from pathlib import Path
 from urllib.parse import quote
 
 HOSTED = os.environ.get("OH_HOSTED") == "1"
 BASE = os.environ.get("OH_BASE_PATH", "").rstrip("/")
 SECRET = os.environ.get("OH_TENANT_SECRET", "")
-QUOTA_BYTES = int(os.environ.get("HOSTED_QUOTA_MB", "2048")) * 1024 * 1024
+QUOTA_BYTES = int(os.environ.get("HOSTED_QUOTA_MB", "512")) * 1024 * 1024
+GLOBAL_QUOTA_BYTES = int(os.environ.get("HOSTED_GLOBAL_MB", "4096")) * 1024 * 1024  # teto de todos os tenants juntos
 WEB = Path(__file__).parent / "web"
 NO_KEY = "_none"     # what a visitor without a key sees: an empty library that nothing can be saved into
 
@@ -36,6 +38,40 @@ if BASE and not re.fullmatch(r"/[a-z0-9-]+", BASE):
 def tenant_of(key: str) -> str:
     """Who this key is: the same key always gives the same id, and the id does not reveal the key."""
     return hmac.new(SECRET.encode(), key.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+# Tenant por segredo aleatório em cookie HttpOnly (auditoria 27/12/2026): provedor
+# sem chave real aceita qualquer palavra — quem digitasse a mesma palavra caía na
+# mesma biblioteca. Agora cada navegador tem segredo próprio, não falsificável.
+# Quem já tinha biblioteca pela chave antiga mantém a mesma: o servidor emite
+# cookie "l.<tenant>.<assinatura>" (assinado com OH_TENANT_SECRET) na 1ª visita.
+TENANT_COOKIE = "oh_tenant"
+
+
+def _sign(value: str) -> str:
+    return hmac.new(SECRET.encode(), value.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def tenant_from_cookie(cookie: str) -> str | None:
+    """Tenant válido do cookie, ou None se ausente/adulterado."""
+    if not cookie:
+        return None
+    if cookie.startswith("r.") and re.fullmatch(r"r\.[A-Za-z0-9_-]{32,64}", cookie):
+        return hmac.new(SECRET.encode(), ("tenant:" + cookie[2:]).encode(),
+                        hashlib.sha256).hexdigest()[:32]
+    parts = cookie.split(".")
+    if len(parts) == 3 and parts[0] == "l" and re.fullmatch(r"[0-9a-f]{32}", parts[1]) \
+            and hmac.compare_digest(parts[2], _sign("legacy:" + parts[1])):
+        return parts[1]
+    return None
+
+
+def new_tenant_cookie() -> str:
+    return "r." + secrets.token_urlsafe(32)
+
+
+def legacy_tenant_cookie(tenant_id: str) -> str:
+    return f"l.{tenant_id}.{_sign('legacy:' + tenant_id)}" 
 
 
 # ── links ────────────────────────────────────────────────────────────────────────────────
