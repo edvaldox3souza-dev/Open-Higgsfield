@@ -59,6 +59,40 @@ SPACES = [
         "durations": [3, 4, 5],
         "resolutions": ["720p"],
     },
+    {
+        "slug": "hf-kandinsky-6",
+        "label": "Kandinsky 6 vídeo+áudio · Hugging Face (grátis)",
+        "creator": "Kandinsky Lab",
+        "space": "kandinskylab/Kandinsky-6.0-Pro-distill-5s",
+        "host": "https://kandinskylab-kandinsky-6-0-pro-distill-5s.hf.space",
+        "post_path": "/gradio_api/call/v2/generate",
+        "status_path": "/gradio_api/call/generate/{event_id}",
+        "modes": ["text_to_video", "image_to_video"],
+        "ratios": ["16:9"], "durations": [5], "resolutions": ["720p"],
+    },
+    {
+        "slug": "hf-cogvideox-2b",
+        "label": "CogVideoX-2B texto→vídeo · Hugging Face (grátis)",
+        "creator": "Zhipu / Z.ai",
+        "space": "zai-org/CogVideoX-2B-Space",
+        "host": "https://zai-org-cogvideox-2b-space.hf.space",
+        "post_path": "/run/generate",
+        "status_path": "/gradio_api/call/generate/{event_id}",
+        "modes": ["text_to_video"],
+        "ratios": ["16:9"], "durations": [6], "resolutions": ["480p"],
+    },
+    {
+        "slug": "hf-wan-flf2v",
+        "label": "Wan 2.2 primeiro/último frame · Hugging Face (grátis)",
+        "creator": "Wan (Alibaba)",
+        "space": "multimodalart/wan-2-2-first-last-frame",
+        "host": "https://multimodalart-wan-2-2-first-last-frame.hf.space",
+        "post_path": "/run/generate_video",
+        "status_path": "/gradio_api/call/generate_video/{event_id}",
+        "modes": ["image_to_video"],
+        "ratios": ["16:9", "9:16", "1:1"], "durations": [3, 4, 5],
+        "resolutions": ["720p"], "end_image": True,
+    },
 ]
 _BY_SLUG = {s["slug"]: s for s in SPACES}
 _DIMS = {"16:9": (720, 1280), "9:16": (1280, 720), "1:1": (960, 960),
@@ -74,7 +108,7 @@ def _row(space: dict) -> dict:
         "providers": [{
             "slug": space["slug"], "provider": "Hugging Face ZeroGPU (grátis)",
             "modes": space["modes"], "price": "Grátis (cota ZeroGPU)",
-            "price_value": 0, "end_image": False, "ratios": space["ratios"],
+            "price_value": 0, "end_image": bool(space.get("end_image")), "ratios": space["ratios"],
             "img_tiers": [], "img_qualities": [], "custom_size": "",
             "durations": space["durations"], "ref_max_total_secs": None,
             "resolutions": space["resolutions"], "res_prices": None,
@@ -155,6 +189,27 @@ class HuggingFace(Provider):
             if image:
                 data["image_path"] = {"path": image, "meta": {"_type": "gradio.FileData"}}
             return data
+        if space["slug"] == "hf-kandinsky-6":
+            data = {"prompt": prompt, "use_beautifier": True, "seed": 42}
+            if image:
+                data["image"] = {"path": image, "meta": {"_type": "gradio.FileData"}}
+            return data
+        if space["slug"] == "hf-cogvideox-2b":
+            return {"prompt": prompt, "num_inference_steps": 50,
+                    "guidance_scale": 6.0}
+        if space["slug"] == "hf-wan-flf2v":
+            end = str(body.get("end_image_url") or "")
+            if not image or not end:
+                raise ProviderError(
+                    "O Wan primeiro/último frame precisa da imagem inicial E da "
+                    "imagem final. Envie as duas ou use outro modelo.", 400)
+            return {
+                "start_image_pil": {"url": image, "meta": {"_type": "gradio.FileData"}},
+                "end_image_pil": {"url": end, "meta": {"_type": "gradio.FileData"}},
+                "prompt": prompt, "negative_prompt": "",
+                "duration_seconds": float(seconds), "steps": 8,
+                "guidance_scale": 1.0, "guidance_scale_2": 1.0,
+                "seed": 42, "randomize_seed": True}
         # Wan 2.2: imagem é obrigatória no schema real do Space.
         if not image:
             raise ProviderError(
