@@ -297,6 +297,14 @@ function pollVideo(videoId) {
           return x.url;
         }).filter(Boolean);
         updateGalleryItem(videoId, urls);
+        if (d.note) setTimeout(function() {
+          var card = document.querySelector('.studio-item[data-video-id="' + videoId + '"]');
+          if (!card || card.querySelector(".free-note")) return;
+          var label = document.createElement("div");
+          label.className = "free-note pending";
+          label.textContent = d.note;
+          card.appendChild(label);
+        }, 2500);
         if (d.draft && !d.final_id) {
           var di = document.querySelector('.studio-item[data-video-id="' + videoId + '"]');
           if (di) stAddFinalizeBtn(di, videoId);
@@ -309,6 +317,7 @@ function pollVideo(videoId) {
         updateGalleryItem(videoId, [], true, msg);
         return;
       }
+      if (d.message) stCardNote(videoId, d.message);
       // a video made on this computer can take much longer than a cloud one
       if (Date.now() - startedAt > GIVE_UP_MS && videoId.indexOf("local-") !== 0) {
         delete ST.polling[videoId];
