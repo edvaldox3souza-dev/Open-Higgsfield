@@ -89,7 +89,7 @@ class Agnes(Provider):
                 err = data.get("error") or data.get("message") or ""
                 msg = err.get("message", "") if isinstance(err, dict) else str(err)
             if resp.status_code in (401, 403):
-                raise ProviderError("Chave da Agnes recusada. Confira a chave gratuita em platform.agnes-ai.com.", 401)
+                raise ProviderError(f"Agnes recusou ({resp.status_code}): {msg or resp.text[:200]}", 401)
             if resp.status_code == 429:
                 raise ProviderError("Limite gratuito da Agnes atingido por agora. Tente de novo em alguns minutos.", 429)
             raise ProviderError(f"Agnes retornou {resp.status_code}: {msg or resp.text[:300]}", 502)
