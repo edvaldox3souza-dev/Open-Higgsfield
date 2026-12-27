@@ -35,6 +35,12 @@ TIMEOUT = httpx.Timeout(900.0, connect=20.0)      # a Cosmos video can take many
 CHAT_MODELS = ["nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b"]
 IMAGE_MODELS = [
     # slug, label, creator, steps, max width*height
+    # Note (2026-12-27): the Klein models' NVIDIA guardrail rejected even "a cat" on a free
+    # account, in the official playground too; the older models below are the alternatives.
+    ("black-forest-labs/flux.1-schnell", "FLUX.1 Schnell", "Black Forest Labs", 4, 1_062_400),
+    ("black-forest-labs/flux.1-dev", "FLUX.1 Dev", "Black Forest Labs", 28, 1_062_400),
+    ("stabilityai/stable-diffusion-3.5-large", "Stable Diffusion 3.5 Large", "Stability AI", 28, 1_062_400),
+    ("qwen/qwen-image", "Qwen-Image", "Qwen", 28, 1_062_400),
     ("black-forest-labs/flux-3-image-klein", "FLUX 3 Image Klein", "Black Forest Labs", 16, 1_062_400),
     ("black-forest-labs/flux.2-klein-4b", "FLUX.2 Klein 4B", "Black Forest Labs", 4, 1_062_400),
 ]
@@ -194,6 +200,9 @@ class Nvidia(Provider):
         _slug, _label, _creator, steps, cap = known[slug]
         width, height = _size(body.get("aspect_ratio"), cap)
         payload: dict = {"prompt": prompt[:2000], "width": width, "height": height, "steps": steps}
+        if slug.startswith("stabilityai/"):       # SD 3.5 takes a ratio instead of pixels
+            payload = {"prompt": prompt[:2000], "cfg_scale": 4.5,
+                       "aspect_ratio": str(body.get("aspect_ratio") or "1:1"), "steps": steps}
         refs = [r for r in _refs(body) if r.startswith("data:image/")]
         if refs:                                  # hosted preview may only accept example images; error shows as-is
             payload["image"] = refs[:10]
