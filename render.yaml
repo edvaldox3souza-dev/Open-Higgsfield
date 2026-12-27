@@ -1,0 +1,21 @@
+# Deploy gratuito no Render (plano free: dorme após ~15 min sem uso, disco efêmero).
+# Modo hospedado: cada visitante cola a própria chave (NVIDIA grátis, Pollinations, etc.).
+services:
+  - type: web
+    name: videos-open-higgsfield
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: OH_HOSTED
+        value: "1"
+      - key: OH_BASE_PATH
+        value: ""
+      - key: OH_TENANT_SECRET
+        generateValue: true
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /tmp/oh-data
+      - key: HOSTED_QUOTA_MB
+        value: "512"
