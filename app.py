@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import re
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,6 +21,8 @@ from starlette.concurrency import run_in_threadpool
 import audio_routes
 import clipping
 import freevideo
+import freetools_routes
+import jobs
 import vibe
 import hosted
 import layers
@@ -89,6 +92,12 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Open Higgsfield", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.get("/healthz")
+async def healthz():
+    """Saúde do servidor para monitoramento: não chama provedor nenhum."""
+    return {"ok": True, **jobs.stats()}
 COOKIE = {"max_age": YEAR, "httponly": True, "samesite": "strict", "secure": hosted.HOSTED,
           "path": hosted.BASE or "/"}
 
@@ -180,7 +189,7 @@ async def set_key(request: Request):
     key = str(body.get("key") or "").strip()
     if not provider or not re.fullmatch(r"[\x21-\x7e]{8,300}", key):
         return error(400, "Paste your API key.")
-    await provider.check_key(key)
+    await jobs.run(provider.id, "other", "check_key", lambda: provider.check_key(key))
     response = JSONResponse({"ok": True})
     for name, value in (("oh_provider", provider.id), (f"oh_key_{provider.id}", key)):
         response.set_cookie(name, value, **COOKIE)
@@ -197,11 +206,29 @@ async def forget_key(request: Request):
 
 
 # ── models ───────────────────────────────────────────────────────────────────────────────
+_catalog_cache: dict[tuple[str, str], tuple[float, list]] = {}
+CATALOG_CACHE_TTL = 600.0
+
+
 @app.get("/studio/api/catalog")
 async def catalog(request: Request, kind: str = "video", local: bool = False):
     # catalog pode buscar lista na rede (OpenRouter/Vercel): fora do event loop,
-    # senão congela o servidor inteiro por até ~30s na primeira visita/TTL
-    models = await run_in_threadpool(current(request)[0].catalog, kind)
+    # senão congela o servidor inteiro por até ~30s na primeira visita/TTL.
+    # Cache de 10 min por provedor/tipo; se a rede falhar, serve a última lista boa.
+    provider = current(request)[0]
+    cache_key = (provider.id, kind)
+    hit = _catalog_cache.get(cache_key)
+    if hit and time.time() - hit[0] < CATALOG_CACHE_TTL:
+        models = hit[1]
+    else:
+        try:
+            models = await run_in_threadpool(provider.catalog, kind)
+        except Exception:
+            if not hit:
+                raise
+            models = hit[1]
+        else:
+            _catalog_cache[cache_key] = (time.time(), models)
     # only the create page asks for local models: the studios' pickers cannot run them
     return {"models": localgen.add_to_catalog(models, kind) if local and not hosted.HOSTED else models}
 
@@ -262,7 +289,8 @@ async def estimate(request: Request):
     if not key or localgen.is_local(request.query_params.get("model")):
         return {"available": False}
     try:
-        return await provider.estimate(key, dict(request.query_params))
+        return await jobs.run(provider.id, "other", "estimate",
+                              lambda: provider.estimate(key, dict(request.query_params)))
     except ProviderError:
         return {"available": False}
 
@@ -363,7 +391,9 @@ async def make_image(provider: Provider, key: str, body: dict):
         if local:
             outputs = await localgen.generate_image(body)
         else:
-            outputs = await provider.generate_image(key, await publish_local(provider, key, body, {}))
+            published = await publish_local(provider, key, body, {})
+            outputs = await jobs.run(provider.id, "image", "generate_image",
+                                     lambda: provider.generate_image(key, published), generation=True)
         urls = [await keep(o, "png") for o in outputs]
     except ProviderError as exc:
         library.finish_creation(creation, error=exc.message, status=exc.status)
@@ -515,7 +545,9 @@ async def generate_video(request: Request):
         published = await publish_local(provider, key, body, {})
         return freevideo.start(provider, key, published, record)
     try:
-        job_id = await provider.start_video(key, await publish_local(provider, key, body, {}))
+        published = await publish_local(provider, key, body, {})
+        job_id = await jobs.run(provider.id, "video", "start_video",
+                                lambda: provider.start_video(key, published), generation=True)
     except ProviderError as exc:
         library.add_creation(**record, status=exc.status, error=exc.message)
         raise
@@ -551,7 +583,9 @@ async def start_tool_job(provider: Provider, key: str, start, tool: str, body: d
     record = {"provider": provider.id, "mode": "video", "body": {"model": body["model"], "prompt": prompt},
               "params": None, "tool": tool}
     try:
-        job_id = await start(key, await publish_local(provider, key, body, {}))
+        published = await publish_local(provider, key, body, {})
+        job_id = await jobs.run(provider.id, "video", tool,
+                                lambda: start(key, published), generation=True)
     except ProviderError as exc:
         library.add_creation(**record, status=exc.status, error=exc.message)
         raise
@@ -716,6 +750,7 @@ async def files(name: str):
 
 
 app.include_router(audio_routes.router)
+app.include_router(freetools_routes.router)
 app.include_router(clipping.router)
 app.include_router(vibe.router)
 app.include_router(studios_app.router)

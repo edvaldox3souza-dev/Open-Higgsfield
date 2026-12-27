@@ -16,6 +16,7 @@ from fastapi.responses import Response
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
+import jobs
 import library
 import songs
 from common import current, error, json_body, need_key, provider_and_key
@@ -75,7 +76,9 @@ async def text_to_speech(request: Request):
     creation = library.add_creation(provider=provider.id, mode="audio_speech", body={"model": model, "prompt": text},
                                     params={"voice": voice}, tool="speech", running=True)
     try:
-        url = await keep(await provider.speech(key, model, voice, text), "mp3")
+        spoken = await jobs.run(provider.id, "audio", "speech",
+                                lambda: provider.speech(key, model, voice, text), generation=True)
+        url = await keep(spoken, "mp3")
     except ProviderError as exc:
         library.finish_creation(creation, error=exc.message, status=exc.status)
         raise
@@ -250,7 +253,8 @@ def _music_request(raw: dict, meta: dict) -> dict:
 
 async def _make_song(job: dict, provider, key: str, body: dict, creation: str) -> None:
     try:
-        output, cost = await provider.music(key, body)
+        output, cost = await jobs.run(provider.id, "audio", "music",
+                                      lambda: provider.music(key, body), generation=True)
         url = await keep(output, "mp3")
         library.finish_creation(creation, media=[url])
         library.set_params(creation, {"lyrics": body.get("lyrics"), "title": body.get("title"), "cost_usd": cost})
