@@ -628,11 +628,13 @@ def _pick_provider(kind: str, prefs: tuple[str, ...], mode: str) -> Optional[dic
 async def _fetch_bytes(url: str) -> bytes:
     if url.startswith("data:"):
         import base64
-        return base64.b64decode(url.partition(",")[2])
-    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
-        r = await client.get(url)
-        r.raise_for_status()
-        return r.content
+        raw = base64.b64decode(url.partition(",")[2])
+        if len(raw) > 32 * 1024 * 1024:
+            raise ValueError("arquivo grande demais (máx. 32 MB)")
+        return raw
+    import netguard   # guarda SSRF + teto em todo fetch de URL externa
+    content, _ctype, _final = await netguard.fetch_capped(url, max_bytes=32 * 1024 * 1024, timeout=60)
+    return content
 
 
 async def _scene_image(api_user: dict, provider: dict, style: dict, aspect: str, scene: dict) -> tuple[Optional[bytes], Optional[str]]:

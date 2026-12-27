@@ -558,11 +558,13 @@ async def _fetch_image_bytes(url: str) -> tuple[bytes, str]:
     if url.startswith("data:"):
         import base64
         head, _, payload = url.partition(",")
-        return base64.b64decode(payload), (head[5:].split(";")[0] or "image/png")
-    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
-        r = await client.get(url)
-        r.raise_for_status()
-        return r.content, (r.headers.get("content-type") or "image/png").split(";")[0]
+        raw = base64.b64decode(payload)
+        if len(raw) > 32 * 1024 * 1024:
+            raise ValueError("imagem grande demais (máx. 32 MB)")
+        return raw, (head[5:].split(";")[0] or "image/png")
+    import netguard   # guarda SSRF + teto em todo fetch de URL externa
+    content, ctype, _final = await netguard.fetch_capped(url, max_bytes=32 * 1024 * 1024, timeout=60)
+    return content, (ctype or "image/png").split(";")[0]
 
 
 @router.post("/studio/api/ads/avatars/generate")
