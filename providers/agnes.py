@@ -32,8 +32,10 @@ VIDEO_RATIOS = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]
 VIDEO_DURATIONS = [4, 5, 6, 8, 10, 12]
 IMAGE_MODELS = [("agnes-image-2.5-flash", "Agnes Image 2.5 Flash (grátis)"),
                 ("agnes-image-2.1-flash", "Agnes Image 2.1 Flash (grátis)")]
-VIDEO_MODELS = [("agnes-video-2.5", "Agnes Video 2.5 (grátis)", ["720p", "1080p"]),
-                ("agnes-video-2.5-flash", "Agnes Video 2.5 Flash (grátis)", ["720p"])]
+# Flash primeiro (padrão): é o gratuito de verdade. O 2.5 exige saldo na conta
+# (403 "Insufficient user quota" com saldo US$ 0, verificado em 2026-12-27).
+VIDEO_MODELS = [("agnes-video-2.5-flash", "Agnes Video 2.5 Flash (grátis)", ["720p"]),
+                ("agnes-video-2.5", "Agnes Video 2.5 (exige saldo)", ["720p", "1080p"])]
 
 
 def _row(slug: str, label: str, provider_row: dict) -> dict:
@@ -89,7 +91,8 @@ class Agnes(Provider):
                 err = data.get("error") or data.get("message") or ""
                 msg = err.get("message", "") if isinstance(err, dict) else str(err)
             if resp.status_code in (401, 403):
-                raise ProviderError(f"Agnes recusou ({resp.status_code}): {msg or resp.text[:200]}", 401)
+                raise ProviderError(
+                    f"Agnes recusou ({resp.status_code}): {msg or resp.text[:200]}", 401)
             if resp.status_code == 429:
                 raise ProviderError("Limite gratuito da Agnes atingido por agora. Tente de novo em alguns minutos.", 429)
             raise ProviderError(f"Agnes retornou {resp.status_code}: {msg or resp.text[:300]}", 502)
