@@ -74,7 +74,7 @@
     <textarea class="studio-prompt" id="stPrompt" placeholder="Describe what you want to create…"
       oninput="stPromptInput(this)" onkeydown="stPromptKeydown(event)"></textarea>
     <div class="st-mention-pop" id="stMentionPop"></div>
-    <div class="st-chips" id="stChips"><button type="button" class="st-chip" id="stElementsBtn" style="display:none" onclick="mpToggle('elements', this)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>Elements</button></div>
+    <div class="st-chips" id="stChips"><button type="button" class="st-chip" title="Melhora o prompt com o chat já configurado (Agnes/Groq/NVIDIA/OpenRouter), sem chave nova" onclick="ftEnhancePrompt(this)">✨ Melhorar prompt (grátis)</button><button type="button" class="st-chip" id="stElementsBtn" style="display:none" onclick="mpToggle('elements', this)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>Elements</button></div>
   </div>
   <div class="st-choose" id="stChoose" style="display:none">
     <button type="button" id="stChooseStart" class="st-start" onclick="stTileClick('start',this)"><span class="st-opt">Optional</span><span class="st-ci"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h7"/><path d="M16 5h6M19 2v6"/><circle cx="9" cy="10" r="1.6"/><path d="m20 16-4.5-4.5L6 21"/></svg></span><span class="st-lbl">Start frame</span><span class="st-trm" onclick="stTileRemove('stChooseStart',event)">×</span></button>
@@ -677,6 +677,16 @@
       </details>
       <div class="studio-err" id="msErr"></div>
       <button class="btn btn-accent studio-gen ms-gen" id="msGenBtn" onclick="msGenerate()">Generate song</button>
+      <div class="card studio-card ms-card">
+        <div class="ms-label"><span>Música e efeitos grátis (Openverse CC, sem cadastro)</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input type="text" id="ftOvQuery" placeholder="ex.: piano calmo, chuva, whoosh"
+            style="flex:1;min-width:160px" onkeydown="if(event.key==='Enter')ftOpenverseSearch()">
+          <select id="ftOvKind"><option value="music">Música</option><option value="sfx">Efeito sonoro</option></select>
+          <button type="button" class="btn btn-sm" onclick="ftOpenverseSearch()">Buscar</button>
+        </div>
+        <div id="ftOvResults" style="margin-top:8px"></div>
+      </div>
   </div>
   <div class="vst-right">
     <div class="st-rtabs"><button type="button" data-t="history" onclick="vstRT(this,'history')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>History</button><button type="button" data-t="how" onclick="vstRT(this,'how')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H2zM22 5h-7a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h8z"/></svg>How it works</button></div>
@@ -1145,6 +1155,7 @@
 <script src="/js/voice-studio.js"></script>
 <script src="/js/voice-changer.js"></script>
 <script src="/js/music.js"></script>
+<script src="/js/freetools.js"></script>
 <script src="/js/lip-sync.js"></script>
 <script src="/js/motion-control.js"></script>
 <script src="/js/remix.js"></script>
