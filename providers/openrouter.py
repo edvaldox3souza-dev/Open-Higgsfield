@@ -153,7 +153,8 @@ class OpenRouter(Provider):
     key_url = "https://openrouter.ai/keys"
     key_placeholder = "sk-or-..."
     transcribe_models = ["openai/whisper-large-v3-turbo", "openai/whisper-large-v3", "openai/whisper-1"]
-    chat_models = ["google/gemini-3.8-flash", "z-ai/glm-5.3-flash"]
+    # free router first (50 requests/day on :free models without buying credits), paid fallbacks after
+    chat_models = ["openrouter/free", "google/gemini-3.8-flash", "z-ai/glm-5.3-flash"]
 
     def __init__(self) -> None:
         self._lists: dict[str, list] = {}
