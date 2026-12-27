@@ -6,3 +6,4 @@ websockets>=13
 pypdf>=4
 Pillow>=10
 edge-tts>=7
+piper-tts>=1.3
