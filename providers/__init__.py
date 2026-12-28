@@ -8,7 +8,7 @@ import pkgutil
 
 from .base import Provider, ProviderError
 
-DEFAULT = "agnes"
+DEFAULT = "byteplus"
 PROVIDERS: dict[str, Provider] = {}
 
 for _module in pkgutil.iter_modules(__path__):
