@@ -187,7 +187,11 @@ async def set_key(request: Request):
     body = await json_body(request)
     provider = PROVIDERS.get(str(body.get("provider") or DEFAULT))
     key = str(body.get("key") or "").strip()
-    if not provider or not re.fullmatch(r"[\x21-\x7e]{8,2000}", key):
+    if not provider:
+        return error(400, "Paste your API key.")
+    if not key:
+        key = os.environ.get(provider.key_env, "")
+    if not re.fullmatch(r"[\x21-\x7e]{8,2000}", key):
         return error(400, "Paste your API key.")
     await jobs.run(provider.id, "other", "check_key", lambda: provider.check_key(key))
     response = JSONResponse({"ok": True})
