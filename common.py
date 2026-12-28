@@ -44,7 +44,7 @@ def cookie_key(cookies: dict) -> str:
 
 def provider_and_key(cookies: dict) -> tuple[Provider, str]:
     provider = PROVIDERS.get(cookies.get("oh_provider", ""), PROVIDERS[DEFAULT])
-    key = cookies.get(f"oh_key_{provider.id}") or ("" if hosted.HOSTED else os.environ.get(provider.key_env, ""))
+    key = cookies.get(f"oh_key_{provider.id}") or os.environ.get(provider.key_env, "")
     if key:
         seen_keys[seen_name(provider.id)] = key
         _seen_at[seen_name(provider.id)] = time.time()
