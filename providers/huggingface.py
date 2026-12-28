@@ -308,15 +308,15 @@ class HuggingFace(Provider):
         return {"music": {"models": [{"id": "hf-ace-step-1-5", "label": "ACE-Step 1.5 · Hugging Face (grátis)", "lyrics": True, "instrumental": True, "duration": [10, 180]}], "default": "hf-ace-step-1-5"}}
 
     async def music(self, key: str, body: dict):
-        host = "https://jeffhsu921-music-generator.hf.space"
-        payload = {"data": [str(body.get("prompt") or ""), str(body.get("lyrics") or ""), int(body.get("duration") or 180), 8, 42, 104, "C major"]}
+        host = "https://johnblick187-tk-ace-step.hf.space"
+        payload = {"data": [str(body.get("prompt") or ""), str(body.get("lyrics") or ""), False, float(body.get("duration") or 180), 104, "C major", "4/4", "pt", "turbo", 8, 3.0, -1, False, 0.85, 2.0, 0.9]}
         headers = {"Authorization": f"Bearer {key}"}
         async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=20.0)) as client:
-            resp = await client.post(f"{host}/gradio_api/call/predict", json=payload, headers=headers)
+            resp = await client.post(f"{host}/gradio_api/call/compose", json=payload, headers=headers)
             if resp.status_code != 200:
                 raise ProviderError(_friendly(resp.status_code, resp.text), 502)
             event_id = resp.json().get("event_id")
-            async with client.stream("GET", f"{host}/gradio_api/call/predict/{event_id}", headers=headers) as stream:
+            async with client.stream("GET", f"{host}/gradio_api/call/compose/{event_id}", headers=headers) as stream:
                 async for line in stream.aiter_lines():
                     if line.startswith("data:"):
                         data = json.loads(line[5:].strip() or "null")
