@@ -46,6 +46,8 @@ RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
 # grátis único; Seedance 2.x (exige US$ 30) fica fora de propósito.
 VIDEO_MODELS = [
     # slug, rótulo, durações, áudio nativo, usa frames em vez de duration
+    ("seedance-1-0-pro-fast-251015", "Seedance 1.0 Pro Fast (BytePlus crédito)",
+     [3, 4, 5, 6, 8, 10, 12], False, True),
     ("seedance-1-5-pro-251215", "Seedance 1.5 Pro c/ áudio (BytePlus crédito)",
      [4, 5, 6, 8, 10, 12], True, False),
     ("seedance-1-0-pro-250528", "Seedance 1.0 Pro (BytePlus crédito)",
